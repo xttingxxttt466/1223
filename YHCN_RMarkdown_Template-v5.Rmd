@@ -1,0 +1,366 @@
+---
+title: "YHCN 化學感測器數據分析報告"
+subtitle: "Highly Selective Chemodosimeters for Cyanide Detection in Aqueous Media"
+author: "吳馬修（Mathew Willie Wurbe）｜指導教授：王志銘"
+date: "中華民國 114 年 7 月"
+output:
+  github_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    df_print: kable
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  error = TRUE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5
+)
+
+library(knitr)
+library(readxl)
+library(dplyr)
+
+data_file <- "C:/Users/justi/Desktop/分子生物學/期末報告/YHCN_47_Subplots_Simulated_Data.xlsx"
+
+# 安全折線圖（含顏色圖例，圖例放於右側圖外，不遮擋曲線）
+plot_mat <- function(sheet_name, title_txt, y_lab = "Value", add_points = FALSE, ph_breaks = FALSE) {
+  d <- read_excel(data_file, sheet = sheet_name)
+  x <- suppressWarnings(as.numeric(d[[1]]))
+  if (all(is.na(x))) x <- seq_len(nrow(d))
+  y <- as.data.frame(lapply(d[, -1, drop = FALSE], function(col) suppressWarnings(as.numeric(col))))
+  keep <- colSums(!is.na(y)) > 0
+  if (!any(keep)) stop(paste0("工作表 ", sheet_name, " 沒有可繪製的數值欄位"))
+  y <- as.matrix(y[, keep, drop = FALSE])
+  cols <- seq_len(ncol(y))
+  type_arg <- if (add_points) "o" else "l"
+  pch_arg <- if (add_points) 16 else NA
+  x_lab <- if (ph_breaks) "pH" else names(d)[1]
+
+  old_par <- par(no.readonly = TRUE)
+  on.exit(par(old_par), add = TRUE)
+  par(mar = c(5, 4, 4, 9), xpd = TRUE)
+
+  if (ph_breaks) {
+    matplot(x, y, type = type_arg, lty = 1, pch = pch_arg, col = cols,
+            xlab = x_lab, ylab = y_lab, main = title_txt, xaxt = "n")
+    axis(1, at = 1:12)
+  } else {
+    matplot(x, y, type = type_arg, lty = 1, pch = pch_arg, col = cols,
+            xlab = x_lab, ylab = y_lab, main = title_txt)
+  }
+  legend("topright", inset = c(-0.28, 0), legend = colnames(y),
+         col = cols, lty = 1, pch = if (add_points) 16 else NA, cex = 0.72, bty = "n")
+}
+
+# 安全長條圖（含顏色圖例）
+plot_bar <- function(sheet_name, title_txt, y_lab = "Fluorescence Intensity") {
+  d <- read_excel(data_file, sheet = sheet_name)
+  labels <- as.character(d[[1]])
+  y <- as.data.frame(lapply(d[, -1, drop = FALSE], function(col) suppressWarnings(as.numeric(col))))
+  keep <- colSums(!is.na(y)) > 0
+  if (!any(keep)) stop(paste0("工作表 ", sheet_name, " 沒有可繪製的數值欄位"))
+  y <- as.matrix(y[, keep, drop = FALSE])
+  cols <- seq_len(ncol(y))
+
+  old_par <- par(no.readonly = TRUE)
+  on.exit(par(old_par), add = TRUE)
+  par(mar = c(6, 4, 4, 9), xpd = TRUE)
+
+  barplot(t(y), beside = TRUE, names.arg = labels, col = cols, las = 2,
+          ylab = y_lab, main = title_txt)
+  legend("topright", inset = c(-0.28, 0), legend = colnames(y),
+         fill = cols, cex = 0.72, bty = "n")
+}
+
+# 安全 LOD 散點與線性回歸圖（含圖例）
+plot_lod <- function(sheet_name, title_txt, y_lab = "Absorbance") {
+  d <- read_excel(data_file, sheet = sheet_name)
+  x <- suppressWarnings(as.numeric(d[[1]]))
+  y <- suppressWarnings(as.numeric(d[[2]]))
+  ok <- complete.cases(x, y)
+  x <- x[ok]; y <- y[ok]
+  m <- lm(y ~ x)
+  r2 <- round(summary(m)$r.squared, 4)
+
+  plot(x, y, pch = 16, col = "#2C3E50",
+       xlab = "[CN-] (uM)", ylab = y_lab, main = title_txt)
+  abline(m, col = "#E74C3C", lwd = 2)
+  legend("topleft",
+         legend = c("實驗模擬點位", paste0("線性回歸 (R² = ", r2, ")")),
+         col = c("#2C3E50", "#E74C3C"),
+         pch = c(16, NA), lty = c(NA, 1), lwd = c(NA, 2), bty = "n", cex = 0.85)
+}
+```
+
+> **使用說明與數據聲明**：本報告配合模擬數據檔 `YHCN_47_Subplots_Simulated_Data.xlsx` 使用。所有光譜與點位數值皆為依據論文趨勢重建之模擬數據，僅供 R 語言繪圖、線性回歸與報告流程練習使用，請勿當作真實實驗結果發表。
+
+# 1. 研究目的
+
+本報告示範如何使用 R 語言讀取多工作表 Excel 數據檔（`YHCN_47_Subplots_Simulated_Data.xlsx`），進行三種氰化物（$	ext{CN}^-$）化學劑量感測器 **YHCN（1–3）** 之光譜資料整理、線性回歸計算偵測極限（LOD）與完整視覺化。
+
+# 2. 分析流程
+
+1. 載入 `knitr`、`readxl`、`dplyr` 並指定 `C:/Users/justi/Desktop/分子生物學/期末報告/YHCN_47_Subplots_Simulated_Data.xlsx`。
+2. 讀取 `Table1_Materials` 與 `Table2_Instruments` 輸出表格。
+3. 每個圖表各自放在獨立區塊（chunk），先執行一次 `setup` 後，按哪個區塊的 Run 就會單獨出現那一張圖，並附完整顏色圖例。
+4. 使用 `lm()` 計算 LOD 並輸出摘要表與校正曲線。
+
+# 3. 示範資料（Excel 工作表對照表）
+
+| Excel 工作表名稱 | 對應圖表內容 | R 輸出類型 |
+| :--- | :--- | :--- |
+| `Table1_Materials` / `Table2_Instruments` | 表 1 材料列表、表 2 儀器列表 | 表格輸出 |
+| `Fig2a_UV` \~ `App9b_Time_FL` | 光譜圖、長條圖、LOD 回歸圖、pH 圖與時間圖 | 圖表輸出 |
+
+# 4. R 程式碼與分析輸出
+
+## 4.1 表 1 與表 2 輸出
+
+```{r table1-materials}
+t1 <- read_excel(data_file, sheet = "Table1_Materials")
+kable(t1, caption = "表 1　材料列表")
+```
+
+```{r table2-instruments}
+t2 <- read_excel(data_file, sheet = "Table2_Instruments")
+kable(t2, caption = "表 2　儀器列表")
+```
+
+## 4.2 圖 2–5（基礎光譜與溶劑環境）
+
+```{r fig2a-uv}
+plot_mat("Fig2a_UV", "圖 2a：YHCN (1-3) 吸收光譜", "Absorbance")
+```
+
+```{r fig2b-fl}
+plot_mat("Fig2b_FL", "圖 2b：YHCN (1-3) 螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig3a-uv}
+plot_mat("Fig3a_UV", "圖 3a：YHCN-1 + CN- 不同水含量吸收光譜", "Absorbance")
+```
+
+```{r fig3b-fl}
+plot_mat("Fig3b_FL", "圖 3b：YHCN-1 + CN- 不同水含量螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig4a-uv}
+plot_mat("Fig4a_UV", "圖 4a：YHCN-2 + CN- 不同水含量吸收光譜", "Absorbance")
+```
+
+```{r fig4b-fl}
+plot_mat("Fig4b_FL", "圖 4b：YHCN-2 + CN- 不同水含量螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig5a-uv}
+plot_mat("Fig5a_UV", "圖 5a：YHCN-3 + CN- 不同水含量吸收光譜", "Absorbance")
+```
+
+```{r fig5b-fl}
+plot_mat("Fig5b_FL", "圖 5b：YHCN-3 + CN- 不同水含量螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+## 4.3 圖 6–11（陰離子篩選與 CN⁻ 滴定）
+
+```{r fig6a-uv}
+plot_mat("Fig6a_UV", "圖 6a：YHCN-1 陰離子篩選吸收光譜", "Absorbance")
+```
+
+```{r fig6b-fl}
+plot_mat("Fig6b_FL", "圖 6b：YHCN-1 陰離子篩選螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig7a-uv}
+plot_mat("Fig7a_UV", "圖 7a：YHCN-2 陰離子篩選吸收光譜", "Absorbance")
+```
+
+```{r fig7b-fl}
+plot_mat("Fig7b_FL", "圖 7b：YHCN-2 陰離子篩選螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig8a-uv}
+plot_mat("Fig8a_UV", "圖 8a：YHCN-3 陰離子篩選吸收光譜", "Absorbance")
+```
+
+```{r fig8b-fl}
+plot_mat("Fig8b_FL", "圖 8b：YHCN-3 陰離子篩選螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig9a-uv}
+plot_mat("Fig9a_UV", "圖 9a：YHCN-1 CN- 滴定吸收光譜", "Absorbance")
+```
+
+```{r fig9b-fl}
+plot_mat("Fig9b_FL", "圖 9b：YHCN-1 CN- 滴定螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig10a-uv}
+plot_mat("Fig10a_UV", "圖 10a：YHCN-2 CN- 滴定吸收光譜", "Absorbance")
+```
+
+```{r fig10b-fl}
+plot_mat("Fig10b_FL", "圖 10b：YHCN-2 CN- 滴定螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig11a-uv}
+plot_mat("Fig11a_UV", "圖 11a：YHCN-3 CN- 滴定吸收光譜", "Absorbance")
+```
+
+```{r fig11b-fl}
+plot_mat("Fig11b_FL", "圖 11b：YHCN-3 CN- 滴定螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+## 4.4 圖 15–20（離子競爭光譜與長條圖）
+
+```{r fig15a-uv}
+plot_mat("Fig15a_UV", "圖 15a：YHCN-1 離子競爭吸收光譜", "Absorbance")
+```
+
+```{r fig15b-fl}
+plot_mat("Fig15b_FL", "圖 15b：YHCN-1 離子競爭螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig16-bar}
+plot_bar("Fig16_Bar", "圖 16：YHCN-1 離子競爭長條圖", "Fluorescence Intensity at 492 nm")
+```
+
+```{r fig17a-uv}
+plot_mat("Fig17a_UV", "圖 17a：YHCN-2 離子競爭吸收光譜", "Absorbance")
+```
+
+```{r fig17b-fl}
+plot_mat("Fig17b_FL", "圖 17b：YHCN-2 離子競爭螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig18-bar}
+plot_bar("Fig18_Bar", "圖 18：YHCN-2 離子競爭長條圖", "Fluorescence Intensity at 462 nm")
+```
+
+```{r fig19a-uv}
+plot_mat("Fig19a_UV", "圖 19a：YHCN-3 離子競爭吸收光譜", "Absorbance")
+```
+
+```{r fig19b-fl}
+plot_mat("Fig19b_FL", "圖 19b：YHCN-3 離子競爭螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r fig20-bar}
+plot_bar("Fig20_Bar", "圖 20：YHCN-3 離子競爭長條圖", "Fluorescence Intensity at 596 nm")
+```
+
+## 4.5 圖 21（線性回歸與 LOD 計算）
+
+```{r lod-summary-table}
+calc_one <- function(sheet_name, probe_name, blank_sd) {
+  df <- read_excel(data_file, sheet = sheet_name)
+  x_v <- suppressWarnings(as.numeric(df[[1]]))
+  y_v <- suppressWarnings(as.numeric(df[[2]]))
+  m <- lm(y_v ~ x_v)
+  slope <- coef(m)[2]
+  data.frame(
+    Probe = probe_name,
+    Intercept = round(coef(m)[1], 4),
+    Slope = round(slope, 4),
+    R_squared = round(summary(m)$r.squared, 4),
+    LOD_uM = round(3 * blank_sd / abs(slope), 3)
+  )
+}
+
+lod_summary <- bind_rows(
+  calc_one("Fig21a_LOD_YHCN1", "YHCN-1 (515 nm)", 0.00060),
+  calc_one("Fig21b_LOD_YHCN2", "YHCN-2 (522 nm)", 0.00155),
+  calc_one("Fig21c_LOD_YHCN3", "YHCN-3 (478 nm)", 0.00190)
+)
+kable(lod_summary, caption = "表 3　LOD 線性回歸摘要表（模擬數據）")
+```
+
+```{r fig21a-lod}
+plot_lod("Fig21a_LOD_YHCN1", "圖 21a：YHCN-1 LOD 校正曲線", "Absorbance (515 nm)")
+```
+
+```{r fig21b-lod}
+plot_lod("Fig21b_LOD_YHCN2", "圖 21b：YHCN-2 LOD 校正曲線", "Absorbance (522 nm)")
+```
+
+```{r fig21c-lod}
+plot_lod("Fig21c_LOD_YHCN3", "圖 21c：YHCN-3 LOD 校正曲線", "Absorbance (478 nm)")
+```
+
+## 4.6 圖 22（pH 依賴性）
+
+```{r fig22a-ph}
+plot_mat("Fig22a_pH_YHCN1", "圖 22a：YHCN-1 pH 依賴性", "Fluorescence Intensity (492 nm)", add_points = TRUE, ph_breaks = TRUE)
+```
+
+```{r fig22b-ph}
+plot_mat("Fig22b_pH_YHCN2", "圖 22b：YHCN-2 pH 依賴性", "Fluorescence Intensity (462 nm)", add_points = TRUE, ph_breaks = TRUE)
+```
+
+```{r fig22c-ph}
+plot_mat("Fig22c_pH_YHCN3", "圖 22c：YHCN-3 pH 依賴性", "Fluorescence Intensity (596 nm)", add_points = TRUE, ph_breaks = TRUE)
+```
+
+## 4.7 附錄（AIE 研究與時間依賴性）
+
+```{r app1a-aie-uv}
+plot_mat("App1a_AIE_UV", "附錄 1a：YHCN-1 AIE 吸收光譜", "Absorbance")
+```
+
+```{r app1b-aie-fl}
+plot_mat("App1b_AIE_FL", "附錄 1b：YHCN-1 AIE 螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r app3a-aie-uv}
+plot_mat("App3a_AIE_UV", "附錄 3a：YHCN-2 AIE 吸收光譜", "Absorbance")
+```
+
+```{r app3b-aie-fl}
+plot_mat("App3b_AIE_FL", "附錄 3b：YHCN-2 AIE 螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r app5a-aie-uv}
+plot_mat("App5a_AIE_UV", "附錄 5a：YHCN-3 AIE 吸收光譜", "Absorbance")
+```
+
+```{r app5b-aie-fl}
+plot_mat("App5b_AIE_FL", "附錄 5b：YHCN-3 AIE 螢光光譜", "Fluorescence Intensity (a.u.)")
+```
+
+```{r app7a-time-uv}
+plot_mat("App7a_Time_UV", "附錄 7a：YHCN-1 時間依賴性 (吸光度)", "Absorbance (515 nm)", add_points = TRUE)
+```
+
+```{r app7b-time-fl}
+plot_mat("App7b_Time_FL", "附錄 7b：YHCN-1 時間依賴性 (螢光)", "Fluorescence Intensity (492 nm)", add_points = TRUE)
+```
+
+```{r app8a-time-uv}
+plot_mat("App8a_Time_UV", "附錄 8a：YHCN-2 時間依賴性 (吸光度)", "Absorbance (522 nm)", add_points = TRUE)
+```
+
+```{r app8b-time-fl}
+plot_mat("App8b_Time_FL", "附錄 8b：YHCN-2 時間依賴性 (螢光)", "Fluorescence Intensity (465 nm)", add_points = TRUE)
+```
+
+```{r app9a-time-uv}
+plot_mat("App9a_Time_UV", "附錄 9a：YHCN-3 時間依賴性 (吸光度)", "Absorbance (475 nm)", add_points = TRUE)
+```
+
+```{r app9b-time-fl}
+plot_mat("App9b_Time_FL", "附錄 9b：YHCN-3 時間依賴性 (螢光)", "Fluorescence Intensity (595 nm)", add_points = TRUE)
+```
+
+
+
+
+
+
+
