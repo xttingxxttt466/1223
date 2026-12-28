@@ -412,9 +412,3 @@ plot_mat("App9b_Time_FL", "附錄 9b：YHCN-3 時間依賴性 (螢光)", "Fluore
 ```
 
 <img src="YHCN_RMarkdown_Template-v5_files/figure-gfm/app9b-time-fl-1.png" alt="" style="display: block; margin: auto;" />
-
-
-
-
-
-
